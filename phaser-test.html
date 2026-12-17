@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phaser 맛보기 (12장)</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 0; min-height: 100vh; background: #2b2b2b; color: white; font-family: sans-serif;
+           display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    canvas { max-width: 100%; height: auto; }
+  </style>
+  <!-- Phaser를 CDN으로 불러온다 (설치 없음). 압축된 파일인데도 약 1.2MB. 내 게임 script.js 전체보다 훨씬 크다 -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+</head>
+<body>
+  <p>← → 이동 · ↑ 점프 (내 게임과 상관없는 비교용 예제)</p>
+  <script>
+    // 숫자 바꿔 보기용 설정
+    const GRAVITY = 600;      // 중력 (클수록 빨리 떨어진다)
+    const MOVE_SPEED = 220;   // 좌우 속도 (1초에 몇 px)
+    const JUMP_SPEED = 380;   // 점프 힘
+
+    let box;      // 움직일 사각형
+    let floor;    // 바닥
+    let cursors;  // 방향키 (내 게임의 keys 객체 역할)
+
+    // 게임 설정: 크기, 배경색, 물리 엔진, 그리고 세 함수(preload / create / update)를 등록한다
+    const config = {
+      type: Phaser.AUTO,                 // Canvas 또는 WebGL 중 되는 것으로 알아서 그린다
+      width: 800,
+      height: 450,
+      backgroundColor: "#3b2a5a",
+      physics: {
+        default: "arcade",               // 간단한 물리 엔진 (중력, 충돌, 튕김)
+        arcade: { gravity: { y: GRAVITY } },
+      },
+      scene: { preload: preload, create: create, update: update },   // Scene = 화면 하나 (내 게임의 gameState 하나에 해당)
+    };
+
+    new Phaser.Game(config);   // 이 한 줄이 canvas를 만들고 게임 루프를 시작한다 (내 게임의 gameLoop() 첫 호출에 해당)
+
+    // ① preload — 에셋을 미리 불러오는 곳 (내 게임의 img.onload를 세며 기다리는 부분)
+    // 이 예제는 그림 파일 없이 도형만 써서 비어 있다. 그림을 쓴다면 this.load.image("player", "assets/player.png");
+    function preload() {}
+
+    // ② create — 처음 한 번 실행되는 곳 (내 게임의 resetGame / 시동 부분)
+    function create() {
+      // 바닥: 움직이지 않는(static) 물리 사각형
+      floor = this.add.rectangle(400, 430, 800, 40, 0x2f80ed);
+      this.physics.add.existing(floor, true);           // true = 움직이지 않는 물체
+
+      // 사각형: 중력을 받는 물리 사각형
+      box = this.add.rectangle(400, 100, 50, 50, 0xffd166);
+      this.physics.add.existing(box);
+      box.body.setCollideWorldBounds(true);             // 화면 밖으로 못 나가게 (내 게임이라면 if문 4개)
+      box.body.setBounce(0.2);                          // 바닥에 닿으면 살짝 튕긴다
+
+      // 충돌 판정: 사각형과 바닥이 부딪히면 멈추게 한다 — 이 한 줄이 내 checkCollision + 위치 되돌리기 역할
+      this.physics.add.collider(box, floor);
+
+      // 방향키 입력 객체 (keydown/keyup 이벤트를 직접 안 달아도 된다)
+      cursors = this.input.keyboard.createCursorKeys();
+    }
+
+    // ③ update — 매 프레임 실행되는 곳 (내 게임의 gameLoop 안 "계산" 부분)
+    // clearRect가 없다: Phaser가 매 프레임 화면을 알아서 지우고 모든 물체를 다시 그린다
+    function update() {
+      if (cursors.left.isDown) {
+        box.body.setVelocityX(-MOVE_SPEED);
+      } else if (cursors.right.isDown) {
+        box.body.setVelocityX(MOVE_SPEED);
+      } else {
+        box.body.setVelocityX(0);
+      }
+      // 바닥에 닿아 있을 때만 점프 (touching.down = 다른 물체 위에 닿아 있다, blocked.down = 화면 끝에 막혀 있다)
+      if (cursors.up.isDown && (box.body.touching.down || box.body.blocked.down)) {
+        box.body.setVelocityY(-JUMP_SPEED);
+      }
+    }
+  </script>
+</body>
+</html>

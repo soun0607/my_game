@@ -154,6 +154,10 @@ const STAGE_BOT_GRADE_RATIOS = [                  // 맞춘 노트의 판정 비
 ];
 let botHitChance = STAGE_BOT_HIT_CHANCES[0];     // 지금은 스테이지 1(초급)
 let botGradeRatio = STAGE_BOT_GRADE_RATIOS[0];
+// 봇 추격 모드 (12장, 규칙 기반 AI): 내가 조금만 앞서 있으면 봇이 따라붙으려고 집중한다
+// (내가 크게 앞서 있으면 포기하고 평소대로 → 실력이 좋으면 따돌릴 수 있다)
+const BOT_CHASE_RANGE = 3000;    // 감지 거리: 내가 이 점수 차이 이내로 앞서 있으면 추격 모드
+const BOT_CHASE_BONUS = 0.05;    // 추격 모드일 때 봇이 맞출 확률에 더하는 값 (예: 초급 81% → 86%). 최대 100%
 
 // ----- 캐릭터, DJ, 관중, 색, 애니메이션 -----
 
@@ -214,6 +218,11 @@ let rankList = [];                // 불러온 랭킹 [{ name: "지민", score: 
 let rankLoadText = "";            // 랭킹 칸 안내 ("랭킹 불러오는 중..." 등). 비어 있으면 목록을 그린다
 let rankSubmitText = "";          // 등록 상태 ("등록 중...", "등록 완료", "등록 실패 — 오프라인일 수 있어요")
 let rankAsked = false;            // 이번 결과 화면에서 닉네임을 이미 물어봤는가 (한 판에 한 번만 등록한다)
+
+// ----- 결과 메시지 (12장): AI로 미리 만들어 둔 messages.json에서 고른다 (플레이 중에는 AI를 부르지 않는다) -----
+const DEFAULT_MESSAGE = "수고했어요! 한 판 더?";   // messages.json을 못 불러오면 이 한 줄만 쓴다
+let resultMessages = null;       // 불러온 메시지 { low: [...], mid: [...], high: [...] }. 못 불러오면 null
+let resultMessage = "";          // 이번 결과 화면에 띄울 메시지 (한 판 끝날 때마다 다시 고른다)
 
 // ----- 그림 파일 -----
 
@@ -509,7 +518,9 @@ function setSync(value) {
 // botHitChance 확률로 맞추고, 맞추면 판정 비율대로 등급을 뽑아 점수를 얻고 그 방향 포즈를 취한다. 못 맞추면 MISS(0점)
 
 function botPlay(pose) {
-  if (Math.random() >= botHitChance) return;       // 놓쳤다 → 점수 없음, 포즈도 그대로
+  // 추격 모드면 맞출 확률이 조금 올라간다 (Math.min으로 1 = 100%를 넘지 않게)
+  const hitChance = botChasing() ? Math.min(1, botHitChance + BOT_CHASE_BONUS) : botHitChance;
+  if (Math.random() >= hitChance) return;          // 놓쳤다 → 점수 없음, 포즈도 그대로
   const roll = Math.random();                      // 0 ~ 1 사이 아무 수로 등급을 뽑는다
   let grade;
   if (roll < botGradeRatio[0]) {
@@ -521,6 +532,11 @@ function botPlay(pose) {
   }
   botScore = botScore + JUDGE_SCORES[grade];
   botPose = pose;
+}
+
+// 봇이 추격 모드인가: 플레이 중이고, 내가 앞서 있고, 그 차이가 감지 거리(BOT_CHASE_RANGE) 이내일 때
+function botChasing() {
+  return gameState === "playing" && playerScore > botScore && playerScore - botScore <= BOT_CHASE_RANGE;
 }
 
 // 노트를 맞췄을 때: 판정 기준과의 거리로 정확도를 계산해 판정 등급을 정하고, 점수·개수·이펙트를 기록한다
@@ -724,6 +740,29 @@ async function fetchPractice() {
     // 인터넷이 끊겼거나 서버가 죽었을 때 여기로 온다. 에러를 적어만 두고 게임은 그대로 진행한다
     console.log("fetch 연습 실패 (게임은 계속된다):", error.message);
   }
+}
+
+// ----- 결과 메시지 (12장) -----
+
+// 게임을 열 때 한 번만 messages.json을 불러온다 (게임 루프 안에서 부르면 1초에 60번 불러온다)
+async function loadMessages() {
+  try {
+    const response = await fetch("messages.json");
+    if (!response.ok) throw new Error("응답 코드 " + response.status);
+    resultMessages = await response.json();
+  } catch (error) {
+    resultMessages = null;       // 못 불러와도 괜찮다. 기본 메시지 한 줄로 대신한다
+    console.warn("결과 메시지:", error.message);
+  }
+}
+
+// 정확도에 맞는 묶음에서 메시지 하나를 무작위로 고른다 (60% 미만 low / 85% 미만 mid / 85% 이상 high)
+function pickResultMessage() {
+  const accuracy = playerAccuracy();
+  const band = accuracy < 60 ? "low" : accuracy < 85 ? "mid" : "high";
+  const list = resultMessages && resultMessages[band];
+  if (!Array.isArray(list) || list.length === 0) return DEFAULT_MESSAGE;
+  return String(list[Math.floor(Math.random() * list.length)]);
 }
 
 // ----- 온라인 랭킹 (11장): 점수 등록과 랭킹 읽기 -----
@@ -1038,6 +1077,14 @@ function draw() {
   ctx.textAlign = "center";
   ctx.fillText("나", PLAYER_X, dancerTop + 30);    // 머리 위 이름표 (그림 위쪽에 빈 공간이 있어 조금 내린다)
   ctx.fillText(STAGE_NAMES[stage] + " 봇", BOT_X, dancerTop + 30);
+  // 봇이 추격 모드면 이름표 위에 깜빡이는 "추격 중!" (봇이 생각하는 것처럼 보이게)
+  if (botChasing()) {
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin(frameCount * 0.2);
+    ctx.fillStyle = "#ff8c42";
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText("추격 중!", BOT_X, dancerTop + 6);
+    ctx.globalAlpha = 1;
+  }
 
   // 9. 관중: 무대를 바라보는 뒷모습 4종을 번갈아 한 줄로 세운다
   const crowd = [images.crowd1, images.crowd2, images.crowd3, images.crowd4];
@@ -1127,6 +1174,10 @@ function drawResult() {
   if (won && !lastStage) nextText = "Enter: 다음 스테이지 (" + STAGE_NAMES[stage + 1] + ")     R: 이 스테이지 다시";
   if (won && lastStage) nextText = "Enter: 처음 화면으로     R: 상급 다시";
   ctx.fillText(nextText, cx, 465);
+  // 결과 메시지 (12장): 승패 글자 위에 노란 글씨로
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "bold 22px sans-serif";
+  ctx.fillText(resultMessage, cx, 115);
   if (RANKING_ON) drawRanking();
 }
 
@@ -1263,6 +1314,7 @@ function gameLoop() {
       gameState = "gameover";                         // 제한 시간이 끝났다 → 결과 화면으로
       stopBgm();
       playSound(playerScore > botScore ? "se_clear" : "se_lose");   // 이기면 관중 환호, 지면 패배음
+      resultMessage = pickResultMessage();            // 결과 메시지 (12장). 판마다 새로 고른다
       rankOnGameOver();                               // 온라인 랭킹 (11장). 랭킹이 실패해도 게임은 그대로 진행된다
     }
 
@@ -1343,6 +1395,7 @@ function gameLoop() {
 // ⑥ 시동: 싱크 막대를 준비하고, 그림을 다 불러오면 게임 루프를 시작한다
 // ============================================================
 
+loadMessages();    // 결과 메시지 파일을 처음에 한 번만 불러온다 (12장)
 // fetchPractice();   // fetch 연습 (11장 Step 1). 확인이 끝나서 꺼 둠 (다시 보려면 앞의 // 를 지운다)
 
 syncSlider.min = SYNC_MIN;

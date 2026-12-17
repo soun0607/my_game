@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>화면 흔들림 연습 (12장)</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 0; min-height: 100vh; background: #2b2b2b; color: white; font-family: sans-serif;
+           display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    canvas { border: 1px solid white; max-width: 100%; height: auto; }
+  </style>
+</head>
+<body>
+  <!--
+    12장 Step 4: 혼자 배우는 절차 연습 — 화면 흔들림(screen shake)
+    1) 찾은 자료: MDN "CanvasRenderingContext2D: translate() 메서드"
+       https://developer.mozilla.org/ko/docs/Web/API/CanvasRenderingContext2D/translate
+       + MDN "save() / restore()"
+    2) 최소 예제: 아래 코드. Space를 누르면 화면이 흔들린다
+    3) 숫자 고쳐 보기: SHAKE_POWER를 8 → 20으로 바꾸면 최대 20px까지 밀려서 크게 흔들리고, SHAKE_FRAMES를 15 → 40으로 바꾸면 약 0.7초 동안 흔들린다 (1초 = 약 60프레임)
+    내가 아는 것과 비슷한 점: 내 게임의 MISS 빨간 번쩍임과 같은 구조다. 타이머(프레임 수)를 세팅하고, 게임 루프가 매 프레임 1씩 줄이면서 그동안만 효과를 그린다
+  -->
+  <p>Space: 화면 흔들기</p>
+  <canvas id="game" width="400" height="300"></canvas>
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const SHAKE_POWER = 8;    // 흔들림 세기: 최대 몇 px 움직이나 (바꿔 보기: 20)
+    const SHAKE_FRAMES = 15;  // 흔들림 길이: 몇 프레임 동안 (바꿔 보기: 40)
+    let shakeTimer = 0;       // 남은 흔들림 프레임 (0이면 안 흔들림)
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === " ") {
+        e.preventDefault();
+        shakeTimer = SHAKE_FRAMES;   // 흔들기 시작
+      }
+    });
+
+    function loop() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.save();                    // 지금 붓 상태(원점 위치)를 저장
+      if (shakeTimer > 0) {
+        // 원점을 -SHAKE_POWER ~ +SHAKE_POWER 사이로 무작위로 옮긴다 → 그 뒤에 그리는 모든 것이 같이 밀린다
+        const dx = (Math.random() * 2 - 1) * SHAKE_POWER;
+        const dy = (Math.random() * 2 - 1) * SHAKE_POWER;
+        ctx.translate(dx, dy);
+        shakeTimer--;
+      }
+
+      // 화면 그리기 (흔들림과 상관없이 평소처럼 같은 좌표에 그린다)
+      ctx.fillStyle = "#3b2a5a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#ffd166";
+      ctx.fillRect(170, 120, 60, 60);
+      ctx.fillStyle = "white";
+      ctx.font = "20px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(shakeTimer > 0 ? "흔들흔들!" : "Space를 눌러 보세요", 200, 240);
+
+      ctx.restore();                 // 원점을 원래대로 (안 하면 다음 프레임에 흔들림이 계속 쌓인다)
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>

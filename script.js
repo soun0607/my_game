@@ -201,6 +201,20 @@ let currentBgm = null;     // 지금 나오는 배경음악 (없으면 null)
 let muted = false;         // M 키 음소거
 let lastCountNumber = 0;   // 카운트다운에서 마지막으로 삑 소리를 낸 숫자 (같은 숫자에서 두 번 안 나게)
 
+// ----- 온라인 랭킹 (11장) -----
+// Supabase 프로젝트 주소와 공개용 키. 둘 중 하나라도 비어 있으면 랭킹 기능은 꺼지고 게임만 그대로 돌아간다
+const SUPABASE_URL = "";   // 프로젝트 URL (예: https://abcdefgh.supabase.co)
+const SUPABASE_KEY = "";   // 공개용 키 — 비밀 키를 넣지 말 것 (sb_publishable_... 또는 anon 키만 넣는다)
+const RANKING_ON = SUPABASE_URL !== "" && SUPABASE_KEY !== "";
+const RANK_SIZE = 10;             // 랭킹에 보여 줄 등수 (상위 10등)
+const RANK_NAME_MAX = 8;          // 닉네임 최대 글자 수 (표의 등록 정책에도 같은 제한이 걸려 있다)
+const RANK_SCORE_MAX = 1000000;   // 이보다 큰 점수는 보내지 않는다 (등록 정책에도 같은 제한)
+const RANK_TIMEOUT_MS = 5000;     // 서버가 5초 안에 답하지 않으면 실패로 보고 게임을 계속한다
+let rankList = [];                // 불러온 랭킹 [{ name: "지민", score: 120 }, ...]
+let rankLoadText = "";            // 랭킹 칸 안내 ("랭킹 불러오는 중..." 등). 비어 있으면 목록을 그린다
+let rankSubmitText = "";          // 등록 상태 ("등록 중...", "등록 완료", "등록 실패 — 오프라인일 수 있어요")
+let rankAsked = false;            // 이번 결과 화면에서 닉네임을 이미 물어봤는가 (한 판에 한 번만 등록한다)
+
 // ----- 그림 파일 -----
 
 // 무료 에셋: Kenney (www.kenney.nl), CC0 라이선스. 출처는 README.md에 적어 두었다.
@@ -643,6 +657,7 @@ function resetGame() {
   countdownStart = Date.now();
   stopBgm();                     // 카운트다운 동안은 음악을 멈춘다
   lastCountNumber = 0;
+  rankAsked = false;             // 다음 결과 화면에서 다시 닉네임을 물어본다
 }
 
 // 지금 스테이지 번호(stage)에 맞게 노트 속도·간격과 봇 설정을 바꾼다
@@ -692,6 +707,94 @@ function togglePause() {
     gameState = pausedFrom;
     if (currentBgm) currentBgm.play().catch(function () {});   // 멈춘 자리부터 이어서
   }
+}
+
+// ----- fetch 연습 (11장 Step 1): 키가 필요 없는 공개 API에서 조언 한 줄을 받아 콘솔에 출력한다 -----
+async function fetchPractice() {
+  try {
+    // fetch: 주소로 요청을 보낸다. await: 답이 올 때까지 기다린다 (기다리는 동안 게임 루프는 계속 돈다)
+    const response = await fetch("https://api.adviceslip.com/advice");
+    // response.ok: 200번대(성공) 응답이면 true. 아니면 실패로 보고 catch로 넘긴다
+    if (!response.ok) throw new Error("응답 코드 " + response.status);
+    // json(): 받은 글자를 자바스크립트 객체로 바꾼다. 이것도 시간이 걸려서 await
+    const data = await response.json();
+    // 받은 객체 전체와, 그 안의 조언 문장을 출력한다
+    console.log("fetch 연습 성공:", data, data.slip.advice);
+  } catch (error) {
+    // 인터넷이 끊겼거나 서버가 죽었을 때 여기로 온다. 에러를 적어만 두고 게임은 그대로 진행한다
+    console.log("fetch 연습 실패 (게임은 계속된다):", error.message);
+  }
+}
+
+// ----- 온라인 랭킹 (11장): 점수 등록과 랭킹 읽기 -----
+
+// Supabase에 보낼 공통 머리말(헤더). apikey 칸에 공개용 키를 넣는다
+function rankHeaders() {
+  const headers = { apikey: SUPABASE_KEY, "Content-Type": "application/json" };
+  // 예전 형식의 anon 키(eyJ로 시작)는 Authorization 칸에도 넣어야 한다. 새 sb_publishable_ 키는 apikey만 넣는다
+  if (SUPABASE_KEY.startsWith("eyJ")) headers.Authorization = "Bearer " + SUPABASE_KEY;
+  return headers;
+}
+
+// 닉네임 다듬기: 앞뒤 공백을 지우고 8글자까지만 남긴다. 비어 있으면 "익명"
+// (Array.from으로 한 글자씩 나눠야 이모지 같은 글자가 반으로 잘리지 않는다)
+function cleanName(raw) {
+  const name = Array.from(String(raw || "").trim()).slice(0, RANK_NAME_MAX).join("");
+  return name === "" ? "익명" : name;
+}
+
+// 점수 등록: 성공하면 true, 실패하면 false. 실패해도 에러를 밖으로 던지지 않아서 게임은 멈추지 않는다
+async function submitScore(name, score, stageNumber) {
+  if (!(score >= 0 && score <= RANK_SCORE_MAX)) return false;   // 비정상 점수는 아예 보내지 않는다 (실수 방지용. 진짜 막는 건 서버 정책)
+  try {
+    const response = await fetch(SUPABASE_URL + "/rest/v1/scores", {
+      method: "POST",                                             // POST = 새 행 추가
+      headers: { ...rankHeaders(), Prefer: "return=minimal" },    // 추가한 행을 돌려받지 않는다 (읽기 권한 없이도 등록되게)
+      // created_at(등록 시각)은 보내지 않는다. 서버가 now()로 직접 기록한다
+      body: JSON.stringify({ name: name, score: Math.round(score), stage: stageNumber }),
+      signal: AbortSignal.timeout(RANK_TIMEOUT_MS),               // 5초 안에 답이 없으면 포기
+    });
+    if (!response.ok) throw new Error("점수 등록 실패: 응답 코드 " + response.status);   // 403이면 등록 정책(RLS)에 걸린 것
+    return true;
+  } catch (error) {
+    console.warn("랭킹:", error.message);
+    return false;
+  }
+}
+
+// 랭킹 읽기: 이 스테이지의 점수 높은 순 상위 10개를 rankList에 담는다
+async function loadRanking(stageNumber) {
+  rankLoadText = "랭킹 불러오는 중...";
+  try {
+    const url = SUPABASE_URL + "/rest/v1/scores?select=name,score&stage=eq." + stageNumber +
+      "&order=score.desc,created_at.asc&limit=" + RANK_SIZE;      // 점수가 같으면 먼저 등록한 사람이 위
+    const response = await fetch(url, { headers: rankHeaders(), signal: AbortSignal.timeout(RANK_TIMEOUT_MS) });
+    if (!response.ok) throw new Error("랭킹 읽기 실패: 응답 코드 " + response.status);
+    rankList = await response.json();
+    rankLoadText = rankList.length === 0 ? "아직 기록이 없습니다" : "";   // 빈 목록은 에러가 아니다 (읽기 정책이 없어도 빈 목록이 온다)
+  } catch (error) {
+    console.warn("랭킹:", error.message);
+    rankList = [];
+    rankLoadText = "랭킹을 불러올 수 없습니다";
+  }
+}
+
+// 결과 화면이 되면 한 번만 부른다: 랭킹을 불러오고 → 닉네임을 물어 → 등록하고 → 랭킹을 다시 불러온다
+async function rankOnGameOver() {
+  if (!RANKING_ON || rankAsked) return;
+  rankAsked = true;
+  const stageNumber = stage + 1;
+  const score = playerScore;
+  rankSubmitText = "";
+  loadRanking(stageNumber);                                 // 기다리지 않고 불러오기 시작 (그동안 결과 화면은 계속 그려진다)
+  await new Promise(function (resolve) { setTimeout(resolve, 800); });   // 결과 화면을 잠깐 먼저 보여 준다
+  if (gameState !== "gameover" || score <= 0) return;       // 그 사이에 R/Enter로 넘어갔거나 0점이면 묻지 않는다
+  const raw = prompt("온라인 랭킹에 올릴 닉네임을 입력하세요 (1~8글자)\n실명·학번은 적지 마세요. 취소하면 등록하지 않습니다.", "");
+  if (raw === null) return;                                 // 취소를 눌렀다
+  rankSubmitText = "등록 중...";
+  const ok = await submitScore(cleanName(raw), score, stageNumber);
+  rankSubmitText = ok ? "등록 완료" : "등록 실패 — 오프라인일 수 있어요";
+  if (ok) await loadRanking(stageNumber);                   // 내 기록이 들어간 랭킹으로 다시 그린다
 }
 
 // ----- 그리기 -----
@@ -985,6 +1088,9 @@ function drawPause() {
 function drawResult() {
   drawDimOverlay(0.6);                            // 반투명 검은 막
   ctx.textAlign = "center";
+  // 랭킹이 켜져 있으면 결과를 왼쪽(가운데 x = 290)으로 옮기고 오른쪽에 랭킹 칸을 그린다
+  const cx = RANKING_ON ? 290 : 400;
+  const gradeGap = RANKING_ON ? 125 : 140;
   let resultText = "패배…";
   let resultColor = "#8fd3ff";
   const won = playerScore > botScore;
@@ -998,21 +1104,21 @@ function drawResult() {
   }
   ctx.fillStyle = resultColor;
   ctx.font = "bold 72px sans-serif";
-  ctx.fillText(resultText, 400, 200);
+  ctx.fillText(resultText, cx, 200);
   ctx.fillStyle = "white";
   ctx.font = "28px sans-serif";
-  ctx.fillText("내 점수: " + playerScore, 400, 265);
-  ctx.fillText("봇 점수: " + botScore, 400, 305);
+  ctx.fillText("내 점수: " + playerScore, cx, 265);
+  ctx.fillText("봇 점수: " + botScore, cx, 305);
   // 내 정확도: 소수 첫째 자리까지 (toFixed(1) = 소수점 아래 한 자리로 반올림한 글자)
   ctx.fillStyle = "#ffd166";
   ctx.font = "bold 30px sans-serif";
-  ctx.fillText("정확도: " + playerAccuracy().toFixed(1) + "%", 400, 365);
+  ctx.fillText("정확도: " + playerAccuracy().toFixed(1) + "%", cx, 365);
   // 판정별 개수: 판정 색으로 한 줄에
   ctx.font = "20px sans-serif";
   const grades = ["PERFECT", "GREAT", "GOOD", "MISS"];
   for (let i = 0; i < grades.length; i++) {
     ctx.fillStyle = JUDGE_COLORS[grades[i]];
-    ctx.fillText(grades[i] + " " + gradeCounts[grades[i]], 190 + i * 140, 410);
+    ctx.fillText(grades[i] + " " + gradeCounts[grades[i]], cx - gradeGap * 1.5 + i * gradeGap, 410);
   }
   ctx.fillStyle = "white";
   ctx.font = "18px sans-serif";
@@ -1020,7 +1126,43 @@ function drawResult() {
   let nextText = "Enter: 다시 도전     R: 다시 시작";
   if (won && !lastStage) nextText = "Enter: 다음 스테이지 (" + STAGE_NAMES[stage + 1] + ")     R: 이 스테이지 다시";
   if (won && lastStage) nextText = "Enter: 처음 화면으로     R: 상급 다시";
-  ctx.fillText(nextText, 400, 465);
+  ctx.fillText(nextText, cx, 465);
+  if (RANKING_ON) drawRanking();
+}
+
+// 결과 화면 오른쪽의 온라인 랭킹 칸. 닉네임은 남이 적은 글자라서 반드시 fillText(글자로만 그리기)로 그린다
+function drawRanking() {
+  const x = 560;
+  const y = 70;
+  const w = 225;
+  const h = 300;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, w, h);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText(STAGE_NAMES[stage] + " 랭킹 TOP " + RANK_SIZE, x + w / 2, y + 30);
+  ctx.font = "15px sans-serif";
+  if (rankLoadText !== "") {
+    ctx.fillStyle = "#cccccc";
+    ctx.fillText(rankLoadText, x + w / 2, y + h / 2);
+  } else {
+    for (let i = 0; i < rankList.length; i++) {
+      const rowY = y + 60 + i * 22;
+      ctx.fillStyle = i < 3 ? "#ffd166" : "white";          // 1~3등은 노란색
+      ctx.textAlign = "left";
+      ctx.fillText((i + 1) + ". " + rankList[i].name, x + 14, rowY, 140);   // 마지막 140 = 최대 폭. 넘으면 글자를 좁혀서 칸 안에 넣는다
+      ctx.textAlign = "right";
+      ctx.fillText(String(rankList[i].score), x + w - 14, rowY);
+    }
+  }
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#8fd3ff";
+  ctx.font = "14px sans-serif";
+  ctx.fillText(rankSubmitText, x + w / 2, y + h - 12, w - 16);   // 칸 폭을 넘지 않게
 }
 
 // 시작 화면: 무대 위에 어두운 막을 덮고, 제목·목표·조작법·시작 안내를 띄운다 (8장)
@@ -1121,6 +1263,7 @@ function gameLoop() {
       gameState = "gameover";                         // 제한 시간이 끝났다 → 결과 화면으로
       stopBgm();
       playSound(playerScore > botScore ? "se_clear" : "se_lose");   // 이기면 관중 환호, 지면 패배음
+      rankOnGameOver();                               // 온라인 랭킹 (11장). 랭킹이 실패해도 게임은 그대로 진행된다
     }
 
     // 방식 B: keys 메모장을 보고 판정한다
@@ -1199,6 +1342,8 @@ function gameLoop() {
 // ============================================================
 // ⑥ 시동: 싱크 막대를 준비하고, 그림을 다 불러오면 게임 루프를 시작한다
 // ============================================================
+
+// fetchPractice();   // fetch 연습 (11장 Step 1). 확인이 끝나서 꺼 둠 (다시 보려면 앞의 // 를 지운다)
 
 syncSlider.min = SYNC_MIN;
 syncSlider.max = SYNC_MAX;

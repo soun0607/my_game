@@ -207,8 +207,8 @@ let lastCountNumber = 0;   // 카운트다운에서 마지막으로 삑 소리�
 
 // ----- 온라인 랭킹 (11장) -----
 // Supabase 프로젝트 주소와 공개용 키. 둘 중 하나라도 비어 있으면 랭킹 기능은 꺼지고 게임만 그대로 돌아간다
-const SUPABASE_URL = "";   // 프로젝트 URL (예: https://abcdefgh.supabase.co)
-const SUPABASE_KEY = "";   // 공개용 키 — 비밀 키를 넣지 말 것 (sb_publishable_... 또는 anon 키만 넣는다)
+const SUPABASE_URL = "https://tyfnuduwmosvniwwimkt.supabase.co";   // 프로젝트 URL
+const SUPABASE_KEY = "sb_publishable_3U1YO647IqVAszpzRmSTcA_5iZSAbQT";   // 공개용 키 — 비밀 키를 넣지 말 것 (sb_publishable_... 또는 anon 키만 넣는다)
 const RANKING_ON = SUPABASE_URL !== "" && SUPABASE_KEY !== "";
 const RANK_SIZE = 10;             // 랭킹에 보여 줄 등수 (상위 10등)
 const RANK_NAME_MAX = 8;          // 닉네임 최대 글자 수 (표의 등록 정책에도 같은 제한이 걸려 있다)

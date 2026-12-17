@@ -838,6 +838,13 @@ async function rankOnGameOver() {
 
 // ----- 그리기 -----
 
+// 그림 그리기: 그림 파일을 못 불러왔으면(깨진 그림) 그리지 않고 넘어간다
+// (깨진 그림을 drawImage로 그리면 에러가 나서 게임 루프가 멈춘다)
+function drawPicture(img, x, y, width, height) {
+  if (!img || !img.complete || img.naturalWidth === 0) return;
+  ctx.drawImage(img, x, y, width, height);
+}
+
 // A S K L 과녁의 투명도: 시작 화면·카운트다운에서는 또렷하게(1), 플레이가 시작되고 KEY_GUIDE_SHOW_SECONDS가 지나면
 // KEY_GUIDE_FADE_SECONDS 동안 서서히 0까지 흐려진다 (어느 키가 어느 레인인지 처음에만 알려 주는 안내)
 function keyGuideAlpha() {
@@ -889,7 +896,7 @@ function draw() {
     const twinkle = Math.sin(frameCount * 0.04 + i);
     ctx.globalAlpha = 0.4 + 0.3 * twinkle;        // 투명도
     const s = size * (1 + 0.15 * twinkle);       // 밝아질 때 살짝 커진다
-    ctx.drawImage(images.sparkle, x - s / 2, y - s / 2, s, s);
+    drawPicture(images.sparkle, x - s / 2, y - s / 2, s, s);
   });
   ctx.globalAlpha = 1;                           // 다시 100%로 되돌린다
 
@@ -905,7 +912,7 @@ function draw() {
   ctx.fill();
 
   // 2. DJ 부스: DJ 그림을 먼저 그리고, 그 위에 책상을 덮어 상반신만 보이게 한다
-  ctx.drawImage(images.dj, DJ_X - 42, DJ_Y, 84, 112);  // 원본 96×128보다 조금 작게
+  drawPicture(images.dj, DJ_X - 42, DJ_Y, 84, 112);  // 원본 96×128보다 조금 작게
   ctx.fillStyle = "#4a3a63";                           // 부스 책상 색
   ctx.fillRect(DJ_X - 70, DJ_Y + 84, 140, 30);
   ctx.fillStyle = "#ff8fd8";                           // 책상 앞 네온 줄
@@ -1009,7 +1016,7 @@ function draw() {
   // 7. Space 노트: 레인 4개를 가로지르는 긴 막대 + 가운데에 Space 키 그림
   ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
   ctx.fillRect(LANE_X + 5, spaceNoteY + 14, LANE_WIDTH * LANE_COUNT - 10, 12);
-  ctx.drawImage(images.note_space, DJ_X - 20, spaceNoteY, 40, 40);
+  drawPicture(images.note_space, DJ_X - 20, spaceNoteY, 40, 40);
   // 7-0. 히트박스: showHitbox나 showDebug가 true면 노트 판정 사각형을 빨간 테두리로 그린다 (레인 안쪽만 보인다)
   if (showHitbox || showDebug) {          // 디버그 표시를 켜면 히트박스도 함께 보인다
     ctx.strokeStyle = "red";
@@ -1054,7 +1061,7 @@ function draw() {
     }
     ctx.stroke();
     const starSize = radius * 2;
-    ctx.drawImage(images.sparkle, effect.x - starSize / 2, effect.y - starSize / 2, starSize, starSize);
+    drawPicture(images.sparkle, effect.x - starSize / 2, effect.y - starSize / 2, starSize, starSize);
   }
   ctx.globalAlpha = 1;
 
@@ -1070,8 +1077,8 @@ function draw() {
 
   // 8. 댄서: 나(왼쪽)와 봇(오른쪽). 그림의 가운데 아래가 발끝 위치에 오게 그린다
   const dancerTop = DANCER_FEET_Y - DANCER_HEIGHT;
-  ctx.drawImage(images[playerPose], PLAYER_X - DANCER_WIDTH / 2, dancerTop, DANCER_WIDTH, DANCER_HEIGHT);
-  ctx.drawImage(images[botPose], BOT_X - DANCER_WIDTH / 2, dancerTop, DANCER_WIDTH, DANCER_HEIGHT);
+  drawPicture(images[playerPose], PLAYER_X - DANCER_WIDTH / 2, dancerTop, DANCER_WIDTH, DANCER_HEIGHT);
+  drawPicture(images[botPose], BOT_X - DANCER_WIDTH / 2, dancerTop, DANCER_WIDTH, DANCER_HEIGHT);
   ctx.fillStyle = "white";
   ctx.font = "16px sans-serif";
   ctx.textAlign = "center";
@@ -1092,7 +1099,7 @@ function draw() {
     // Math.abs(Math.sin(...))는 0 ~ 1 사이를 오가는 값 → 관중이 위로 통통 튄다
     // + i * 0.7 을 해서 사람마다 튀는 타이밍을 다르게 한다 (파도타기처럼 보인다)
     const jump = Math.abs(Math.sin(frameCount * CROWD_JUMP_SPEED + i * 0.7)) * CROWD_JUMP;
-    ctx.drawImage(crowd[i % 4], i * CROWD_GAP - 36, CROWD_Y - jump, CROWD_WIDTH, CROWD_HEIGHT);
+    drawPicture(crowd[i % 4], i * CROWD_GAP - 36, CROWD_Y - jump, CROWD_WIDTH, CROWD_HEIGHT);
   }
 }
 
@@ -1414,16 +1421,25 @@ for (const name in SOUND_FILES) {
   sounds[name] = audio;
 }
 
+// 그림 하나를 다 불러왔을 때(또는 실패했을 때) 부른다. 전부 끝나면 시작 화면을 준비하고 게임 루프를 딱 한 번 시작한다
+function imageDone() {
+  loadedCount++;
+  if (loadedCount === totalCount) {
+    goToStart();                         // 그림을 다 불러오면 시작 화면부터 (스테이지 1)
+    gameLoop();                          // 게임 루프는 여기서 딱 한 번만 시작한다
+  }
+}
+
 // 그림을 하나씩 불러오고, 전부 다 불러오면 시작 화면을 준비한 뒤 gameLoop()를 시작한다
 // (다 불러오기 전에 그리면 아무것도 안 나온다)
 for (const name in IMAGE_FILES) {
   images[name] = new Image();
-  images[name].onload = function () {
-    loadedCount++;
-    if (loadedCount === totalCount) {
-      goToStart();                       // 그림을 다 불러오면 시작 화면부터 (스테이지 1)
-      gameLoop();                        // 그림을 다 불러온 뒤에 게임 루프를 시작한다 (루프는 여기서 딱 한 번만 시작한다)
-    }
+  // 성공(onload)이든 실패(onerror)든 "끝난 그림"으로 센다. 실패한 그림은 drawPicture가 건너뛴다
+  // (실패를 안 세면 개수가 영원히 모자라서 게임이 시작되지 않는다)
+  images[name].onload = imageDone;
+  images[name].onerror = function () {
+    console.warn("그림을 불러오지 못했습니다:", IMAGE_FILES[name]);
+    imageDone();
   };
   images[name].src = IMAGE_FILES[name];
 }
